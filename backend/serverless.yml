@@ -1,0 +1,173 @@
+service: nyayai-mvp
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  environment:
+    DOCUMENTS_BUCKET: ${self:custom.documentsBucket}
+    AUDIO_BUCKET: ${self:custom.audioBucket}
+    REGION: ${self:provider.region}
+    LOG_LEVEL: info
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:PutObject
+            - s3:DeleteObject
+          Resource:
+            - arn:aws:s3:::${self:custom.documentsBucket}/*
+            - arn:aws:s3:::${self:custom.audioBucket}/*
+        - Effect: Allow
+          Action:
+            - textract:DetectDocumentText
+          Resource: '*'
+        - Effect: Allow
+          Action:
+            - bedrock:InvokeModel
+          Resource: 'arn:aws:bedrock:*::foundation-model/anthropic.claude-3-haiku-*'
+        - Effect: Allow
+          Action:
+            - polly:SynthesizeSpeech
+          Resource: '*'
+        - Effect: Allow
+          Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+          Resource: 'arn:aws:logs:*:*:*'
+
+functions:
+  upload:
+    handler: functions/upload/handler.handler
+    memorySize: 256
+    timeout: 30
+    events:
+      - http:
+          path: api/upload/presigned
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+            allowCredentials: false
+
+  process:
+    handler: functions/process/handler.handler
+    memorySize: 1024
+    timeout: 300
+    events:
+      - http:
+          path: api/process
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+            allowCredentials: false
+
+  translate:
+    handler: functions/translate/handler.handler
+    memorySize: 512
+    timeout: 60
+    events:
+      - http:
+          path: api/translate
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+            allowCredentials: false
+
+  audio:
+    handler: functions/audio/handler.handler
+    memorySize: 512
+    timeout: 60
+    events:
+      - http:
+          path: api/audio
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+            allowCredentials: false
+
+resources:
+  Resources:
+    DocumentsBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:custom.documentsBucket}
+        VersioningConfiguration:
+          Status: Enabled
+        LifecycleConfiguration:
+          Rules:
+            - Id: DeleteOldDocuments
+              Status: Enabled
+              ExpirationInDays: 7
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        CorsConfiguration:
+          CorsRules:
+            - AllowedOrigins:
+                - '*'
+              AllowedMethods:
+                - PUT
+                - POST
+              AllowedHeaders:
+                - '*'
+              MaxAge: 3000
+
+    AudioBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:custom.audioBucket}
+        LifecycleConfiguration:
+          Rules:
+            - Id: DeleteOldAudio
+              Status: Enabled
+              ExpirationInDays: 1
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+
+custom:
+  documentsBucket: nyayai-documents-${self:provider.stage}
+  audioBucket: nyayai-audio-${self:provider.stage}
+
+plugins:
+  - serverless-offline
